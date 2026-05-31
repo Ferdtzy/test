@@ -27,7 +27,7 @@ from rich.table import Table
 
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_ollama import ChatOllama
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
@@ -67,15 +67,8 @@ def load_vectorstore(embeddings: HuggingFaceEmbeddings) -> FAISS:
 def build_rag_chain(vectorstore: FAISS):
     """
     Build a LangChain RAG chain:
-      retriever → context formatter → prompt → Gemini → string output
+      retriever → context formatter → prompt → Ollama → string output
     """
-    # Validate API key
-    if not config.GOOGLE_API_KEY:
-        console.print(
-            "[red]✗ GEMINI_API_KEY not set.[/red]\n"
-            "Copy [bold].env.example[/bold] to [bold].env[/bold] and add your key."
-        )
-        sys.exit(1)
 
     # Retriever — returns top-K chunks
     retriever = vectorstore.as_retriever(
@@ -83,33 +76,56 @@ def build_rag_chain(vectorstore: FAISS):
         search_kwargs={"k": config.TOP_K},
     )
 
-    # Gemini LLM
-    llm = ChatGoogleGenerativeAI(
-        model=config.GEMINI_MODEL,
-        google_api_key=config.GOOGLE_API_KEY,
-        temperature=config.GEMINI_TEMPERATURE,
+    # Ollama LLM
+    llm = ChatOllama(
+        model=config.OLLAMA_MODEL,
+        temperature=config.OLLAMA_TEMPERATURE,
+        base_url=config.OLLAMA_BASE_URL,
     )
 
-    # Prompt — injects retrieved context
+    # Prompt
     prompt = ChatPromptTemplate.from_messages([
-        ("system", config.RAG_SYSTEM_PROMPT),
+        (
+            "system",
+            f"""
+{config.RAG_SYSTEM_PROMPT}
+
+Gunakan konteks berikut untuk menjawab pertanyaan pengguna.
+
+Context:
+{{context}}
+
+Jika jawaban tidak ditemukan dalam konteks,
+katakan bahwa informasi tidak ditemukan dalam dokumen.
+"""
+        ),
         ("human", "{question}"),
     ])
 
     def format_context(docs):
-        """Format retrieved chunks into the context string."""
+        """Format retrieved chunks into a context string."""
         parts = []
+
         for i, doc in enumerate(docs, 1):
             source = doc.metadata.get("source_file", "unknown")
-            page   = doc.metadata.get("page", "")
-            header = f"[Chunk {i} | {source}" + (f" p.{page+1}" if page != "" else "") + "]"
-            parts.append(f"{header}\n{doc.page_content}")
+            page = doc.metadata.get("page", "")
+
+            header = (
+                f"[Chunk {i} | {source}"
+                + (f" p.{page+1}" if page != "" else "")
+                + "]"
+            )
+
+            parts.append(
+                f"{header}\n{doc.page_content}"
+            )
+
         return "\n\n---\n\n".join(parts)
 
     # Full chain
     chain = (
         {
-            "context":  retriever | format_context,
+            "context": retriever | format_context,
             "question": RunnablePassthrough(),
         }
         | prompt
@@ -118,7 +134,6 @@ def build_rag_chain(vectorstore: FAISS):
     )
 
     return chain, retriever
-
 
 # ── Query runner ───────────────────────────────────────────────────────────────
 
@@ -169,7 +184,7 @@ def interactive_repl(chain, retriever) -> None:
     """Launch an interactive question-answering loop."""
     console.print(Panel(
         "[bold]RAG Query Interface[/bold]\n"
-        f"Model: [cyan]{config.GEMINI_MODEL}[/cyan] | "
+        f"Model: [cyan]{config.OLLAMA_MODEL}[/cyan] | "
         f"Embeddings: [cyan]{config.EMBEDDING_MODEL}[/cyan] | "
         f"Top-K: [cyan]{config.TOP_K}[/cyan]\n\n"
         "Type your question in any language. Enter [bold]quit[/bold] or [bold]exit[/bold] to stop.\n"
@@ -253,7 +268,7 @@ def main() -> None:
     console.print("[dim]Loading FAISS index…[/dim]")
     vectorstore = load_vectorstore(embeddings)
 
-    console.print("[dim]Building RAG chain (Gemini)…[/dim]\n")
+    console.print("[dim]Building RAG chain (Ollama)…[/dim]\n")
     chain, retriever = build_rag_chain(vectorstore)
 
     if args.question:

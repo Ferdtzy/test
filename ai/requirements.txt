@@ -1,6 +1,6 @@
 langchain
 langchain-community
-langchain-google-genai
+langchain-ollama
 langchain-huggingface
 faiss-cpu
 sentence-transformers
@@ -9,3 +9,4 @@ python-docx
 google-generativeai
 python-dotenv
 rich
+ollama
